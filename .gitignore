@@ -15,3 +15,8 @@ venv
 .DS_Store
 npm-debug.log*
 coverage
+.pytest_cache
+backend/data
+*.sqlite3
+*.sqlite3-wal
+*.sqlite3-shm
