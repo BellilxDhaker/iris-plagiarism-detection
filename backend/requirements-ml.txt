@@ -1,0 +1,9 @@
+# Optional quality/format extras. Install after requirements.txt.
+# Without them the service remains functional: PDF uploads report a clear
+# dependency error, semantic similarity uses the deterministic hashing
+# fallback, and language detection uses the Unicode/stop-word heuristic.
+sentence-transformers>=3.0
+PyMuPDF>=1.24
+pypdf>=5.0
+trafilatura>=1.12
+langdetect>=1.0.9
