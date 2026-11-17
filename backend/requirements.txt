@@ -1,5 +1,10 @@
-fastapi==0.115.6
-uvicorn[standard]==0.34.0
-pydantic==2.10.3
-scikit-learn==1.6.0
-langdetect==1.0.9
+# Core runtime. The service runs fully with this file using the deterministic
+# hashing embedding fallback and text-only document ingestion.
+fastapi>=0.115,<1
+uvicorn[standard]>=0.30,<1
+pydantic>=2.9,<3
+python-multipart>=0.0.12
+numpy>=1.26
+scikit-learn>=1.4
+python-docx>=1.1
+httpx>=0.27
