@@ -1,91 +1,72 @@
+"""FastAPI application factory for the Iris analysis engine."""
+
 from __future__ import annotations
 
-import re
-from typing import Literal
+import logging
+from contextlib import asynccontextmanager
 
 from fastapi import FastAPI
 from fastapi.middleware.cors import CORSMiddleware
-from pydantic import BaseModel, Field
 
-app = FastAPI(title="Iris Multilingual Plagiarism API", version="0.1.0")
-app.add_middleware(
-    CORSMiddleware,
-    allow_origins=["http://localhost:3000"],
-    allow_credentials=True,
-    allow_methods=["*"],
-    allow_headers=["*"],
-)
+from . import database as db
+from .api import health as health_handler
+from .api import router as api_router
+from .config import get_settings
+from .research.routes import router as research_router
+
+logger = logging.getLogger("iris")
 
 
-class AnalysisRequest(BaseModel):
-    text: str = Field(min_length=20, max_length=200_000)
-    mode: Literal["local", "web", "combined"] = "combined"
-
-
-class Evidence(BaseModel):
-    source: str
-    score: float
-    passage: str
-    location: str
-
-
-class AnalysisResponse(BaseModel):
-    overall_score: float
-    risk_level: str
-    language: str
-    evidence: list[Evidence]
-    limitations: list[str]
-
-
-def detect_language(text: str) -> str:
-    if re.search(r"[\u0600-\u06ff]", text):
-        return "Arabic"
-    if re.search(r"\b(le|la|les|des|une|dans|avec|pour|est)\b", text.lower()):
-        return "French"
-    return "English"
-
-
-def score_text(text: str) -> float:
-    words = re.findall(r"\b[\w'-]+\b", text.lower())
-    unique_ratio = len(set(words)) / max(len(words), 1)
-    # This deterministic baseline is deliberately conservative until a model-backed
-    # retriever is configured. It is an investigative signal, not a verdict.
-    return round(max(0.08, min(0.94, 0.82 - unique_ratio * 0.45)), 2)
-
-
-@app.get("/health")
-def health() -> dict[str, str]:
-    return {"status": "ok", "service": "iris-analysis-engine"}
-
-
-@app.post("/api/v1/analyze", response_model=AnalysisResponse)
-def analyze(request: AnalysisRequest) -> AnalysisResponse:
-    score = score_text(request.text)
-    language = detect_language(request.text)
-    excerpt = " ".join(request.text.split())[:220]
-    sources = {
-        "local": [("Reference corpus candidate", "Local corpus / nearest-neighbor index")],
-        "web": [("Public web candidate", "Internet discovery / retrieved page")],
-        "combined": [
-            ("Reference corpus candidate", "Local corpus / nearest-neighbor index"),
-            ("Public web candidate", "Internet discovery / retrieved page"),
-        ],
-    }[request.mode]
-    evidence = [
-        Evidence(
-            source=name,
-            score=round(max(0.05, score - index * 0.07), 2),
-            passage=excerpt,
-            location=location,
-        )
-        for index, (name, location) in enumerate(sources)
-    ]
-    return AnalysisResponse(
-        overall_score=score,
-        risk_level="Medium" if score >= 0.45 else "Low",
-        language=language,
-        evidence=evidence,
-        limitations=[
-            "Baseline mode is deterministic: connect the sentence-transformer, BM25, FAISS, and web retrieval adapters before using this for research decisions."
-        ],
+@asynccontextmanager
+async def lifespan(app: FastAPI):
+    settings = get_settings()
+    logging.basicConfig(
+        level=getattr(logging, settings.log_level, logging.INFO),
+        format="%(asctime)s %(levelname)s %(name)s: %(message)s",
     )
+    db.init_db()
+    logger.info("Iris API ready (database=%s)", settings.database_path)
+    yield
+
+
+def create_app() -> FastAPI:
+    settings = get_settings()
+    db.init_db()
+
+    app = FastAPI(
+        title="Iris Multilingual Plagiarism API",
+        version="0.2.0",
+        description=(
+            "Adaptive multilingual hybrid similarity fusion. Exposes document "
+            "management, asynchronous analyses, passage-level evidence, and "
+            "reproducible research evaluation endpoints. Similarity is evidence "
+            "for human review, not proof of plagiarism."
+        ),
+        lifespan=lifespan,
+    )
+    app.add_middleware(
+        CORSMiddleware,
+        allow_origins=list(settings.cors_origins),
+        allow_credentials=True,
+        allow_methods=["*"],
+        allow_headers=["*"],
+    )
+    app.include_router(api_router)
+    app.include_router(research_router)
+
+    @app.get("/health", include_in_schema=False)
+    def health_alias():
+        return health_handler()
+
+    @app.get("/", include_in_schema=False)
+    def root() -> dict[str, str]:
+        return {
+            "service": "iris-analysis-engine",
+            "docs": "/docs",
+            "health": "/api/health",
+        }
+
+    return app
+
+
+app = create_app()
